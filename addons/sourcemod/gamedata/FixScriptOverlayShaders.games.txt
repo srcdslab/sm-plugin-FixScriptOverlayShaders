@@ -1,0 +1,53 @@
+"Games"
+{
+	"cstrike"
+	{
+		"Functions"
+		{
+			"CBasePlayer::SetScriptOverlayMaterial"
+			{
+				"signature"	"CBasePlayer::SetScriptOverlayMaterial"
+				"callconv"	"thiscall"
+				"return"	"void"
+				"this"		"entity"
+				"arguments"
+				{
+					"material"
+					{
+						"type"	"charptr"
+					}
+				}
+			}
+			"CBasePlayer::InputSetScriptOverlayMaterial"
+			{
+				"signature"	"CBasePlayer::InputSetScriptOverlayMaterial"
+				"callconv"	"thiscall"
+				"return"	"void"
+				"this"		"entity"
+				"arguments"
+				{
+					"inputdata"
+					{
+						"type"	"objectptr"
+					}
+				}
+			}
+		}
+
+		"Signatures"
+		{
+			"CBasePlayer::SetScriptOverlayMaterial"
+			{
+				"library"	"server"
+				"linux"		"@_ZN11CBasePlayer24SetScriptOverlayMaterialEPKc"
+				"linux64"	"@_ZN11CBasePlayer24SetScriptOverlayMaterialEPKc"
+			}
+			"CBasePlayer::InputSetScriptOverlayMaterial"
+			{
+				"library"	"server"
+				"linux"		"@_ZN11CBasePlayer29InputSetScriptOverlayMaterialER11inputdata_t"
+				"linux64"	"@_ZN11CBasePlayer29InputSetScriptOverlayMaterialER11inputdata_t"
+			}
+		}
+	}
+}
