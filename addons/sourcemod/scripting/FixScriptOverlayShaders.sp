@@ -4,7 +4,7 @@
 #include <sourcemod>
 #include <dhooks>
 
-#define PLUGIN_VERSION "1.0.1"
+#define PLUGIN_VERSION "1.0.2"
 
 public Plugin myinfo =
 {
@@ -346,6 +346,24 @@ void BuildMaterialPath(const char[] sMaterial, char[] sPath, int iLen)
 // The client looks shaders up in shaders/fxc (and shaders/psh, shaders/vsh for old ones).
 // Since build 11345315 it skips the map's pakfile, and .vcs files cannot be downloaded.
 bool IsMapShader(const char[] sShader)
+{
+	if (IsMapShaderFile(sShader))
+		return true;
+
+	// screenspace_general loads "<name>_ps20b" instead of "<name>_ps20" on ps2.0b hardware (every
+	// client today), so maps often name the _ps20 shader in the material and only ship the _ps20b file
+	// (ze_lotr_middle_earth_b7, ze_megaman_v2_1, ze_timeshifter_a2)
+	int iLen = strlen(sShader);
+	if (iLen > 5 && StrEqual(sShader[iLen - 5], "_ps20", false))
+	{
+		char sShaderB[PLATFORM_MAX_PATH];
+		FormatEx(sShaderB, sizeof(sShaderB), "%sb", sShader);
+		return IsMapShaderFile(sShaderB);
+	}
+	return false;
+}
+
+bool IsMapShaderFile(const char[] sShader)
 {
 	static const char sDirs[][] = { "fxc", "psh", "vsh" };
 	char sPath[PLATFORM_MAX_PATH];
