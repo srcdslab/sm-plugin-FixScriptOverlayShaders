@@ -1,8 +1,9 @@
 # FixScriptOverlayShaders
 
-Stops the white screen on Counter-Strike: Source maps that put a script overlay
-(`SetScriptOverlayMaterial`) built on a shader shipped in the map, since client build 11345315
-(2026-12-15). Linux servers (x86_64 and i386).
+Stops the white screen on Counter-Strike: Source maps that put a screen overlay built on a shader
+shipped in the map, since client build 11345315 (2026-12-15): script overlays
+(`SetScriptOverlayMaterial`), `r_screenoverlay` sent through `point_clientcommand`, and
+`env_screenoverlay`. Linux servers (x86_64 and i386).
 
 ## The problem
 
@@ -27,25 +28,33 @@ every map, without editing them.
 
 ## The fix
 
-The plugin detours `CBasePlayer::SetScriptOverlayMaterial` (VScript) and
-`CBasePlayer::InputSetScriptOverlayMaterial` (the `SetScriptOverlayMaterial` input, which inlines the
-former). Right after a new overlay is written, it reads the material (`m_szScriptOverlayMaterial`):
-
-- it opens `materials/<name>.vmt` through the game filesystem (the map pakfile included) and follows
-  `patch` materials to their `include`;
-- if `$pixshader` or `$vertexshader` names a shader found in the map (`shaders/fxc`, `shaders/psh` or
-  `shaders/vsh` under the `BSP` search path), it clears the overlay.
-
-The check runs in the same tick as the write, before any snapshot is sent: the client never receives
-the broken material. Materials on stock shaders (`UnlitGeneric`, `Refract`, ...) are left alone. The
-verdict is cached per material and reset on every map start. The plugin logs each cleared material once
-per map:
+Every overlay goes through the same check: the plugin opens `materials/<name>.vmt` through the game
+filesystem (the map pakfile included), follows `patch` materials to their `include`, and flags the
+material when `$pixshader` or `$vertexshader` names a shader found in the map (`shaders/fxc`,
+`shaders/psh` or `shaders/vsh` under the `BSP` search path). Materials on stock shaders
+(`UnlitGeneric`, `Refract`, ...) are left alone. The verdict is cached per material and reset on every
+map start. Each flagged material is logged once per map:
 
 ```
-[FixScriptOverlayShaders.smx] Clearing script overlay "luffaren/no_map_overlay": its shader "mapimage_shader_ps20b" ships in the map and CS:S clients no longer load map shaders (white screen).
+[FixScriptOverlayShaders.smx] Clearing screen overlay "luffaren/no_map_overlay": its shader "mapimage_shader_ps20b" ships in the map and CS:S clients no longer load map shaders (white screen).
 ```
 
-`r_screenoverlay` sent through `point_clientcommand` is a client command and is not covered.
+The three ways a map puts an overlay on screen:
+
+- **Script overlays.** Post-detours on `CBasePlayer::SetScriptOverlayMaterial` (VScript) and
+  `CBasePlayer::InputSetScriptOverlayMaterial` (the `SetScriptOverlayMaterial` input, which inlines the
+  former). Right after a new overlay is written, a flagged `m_szScriptOverlayMaterial` is cleared, in the
+  same tick, before any snapshot is sent: the client never receives it.
+- **`point_clientcommand`.** Pre-detour on `CPointClientCommand::InputCommand`. When the command line
+  holds an `r_screenoverlay` (case ignored), it is split on `;` and new lines outside quotes, like the
+  client does. A flagged `r_screenoverlay <material>` becomes `r_screenoverlay off`, and the commands are
+  sent to the activator one by one with `ClientCommand`. Lines without a flagged overlay, lines too long
+  for `ClientCommand` (254 bytes per command, 16 commands) and bots are left to the engine.
+- **`env_screenoverlay`.** Pre-detours on `CEnvScreenOverlay::InputStartOverlay` and
+  `InputSwitchOverlay`. Flagged names (`OverlayName1` to `OverlayName10`) are emptied before the
+  entity starts or switches. The client stops a sequence at an empty name, so the overlays after a
+  flagged one in `StartOverlays` are not shown either; a `SwitchOverlay` to a flagged slot is refused by
+  the entity and the current overlay stays.
 
 ## When to remove it
 

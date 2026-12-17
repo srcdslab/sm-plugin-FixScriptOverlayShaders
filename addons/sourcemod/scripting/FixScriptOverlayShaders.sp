@@ -4,19 +4,32 @@
 #include <sourcemod>
 #include <dhooks>
 
-#define PLUGIN_VERSION "1.0.0"
+#define PLUGIN_VERSION "1.0.1"
 
 public Plugin myinfo =
 {
 	name = "FixScriptOverlayShaders",
 	author = "Rushaway",
-	description = "Clears VScript screen overlays whose shader ships in the map (white screen on CS:S 11345315+ clients)",
+	description = "Clears screen overlays whose shader ships in the map (white screen on CS:S 11345315+ clients)",
 	version = PLUGIN_VERSION,
 	url = "https://github.com/srcdslab/sm-plugin-FixScriptOverlayShaders"
 };
 
 #define GAMEDATA_FILE   "FixScriptOverlayShaders.games"
 #define OVERLAY_PROP    "m_szScriptOverlayMaterial"
+// One datamap field per overlay: "m_iszOverlayNames[0]" ... "m_iszOverlayNames[9]" (keys OverlayName1..10)
+#define ENV_OVERLAY_PROP "m_iszOverlayNames[%d]"
+#define MAX_SCREEN_OVERLAYS 10
+
+// fieldtype_t (datamap.h)
+#define FIELD_STRING    2
+
+// point_clientcommand lines we rewrite: up to MAX_COMMANDS commands of MAX_COMMAND_LEN bytes each.
+// SourceMod's ClientCommand formats into a 254-byte buffer, so each command is sent on its own;
+// a line with a longer command or more commands is left to the engine untouched.
+#define MAX_LINE_LEN    1024
+#define MAX_COMMAND_LEN 254
+#define MAX_COMMANDS    16
 
 // A .vmt is a few hundred bytes; anything bigger is not a material we can judge
 #define MAX_VMT_SIZE    16384
@@ -27,6 +40,11 @@ public Plugin myinfo =
 // Reset on every map start: another map can ship another material under the same name.
 StringMap g_smVerdicts;
 
+// inputdata_t layout (from the gamedata)
+int g_iInputActivator;
+int g_iInputValue;
+int g_iInputFieldType;
+
 public void OnPluginStart()
 {
 	GameData gd = new GameData(GAMEDATA_FILE);
@@ -36,18 +54,34 @@ public void OnPluginStart()
 	EnableDetour(gd, "CBasePlayer::SetScriptOverlayMaterial", Detour_SetScriptOverlayMaterial_Post);
 	EnableDetour(gd, "CBasePlayer::InputSetScriptOverlayMaterial", Detour_InputSetScriptOverlayMaterial_Post);
 
+	g_iInputActivator = GetOffsetOrFail(gd, "inputdata_t::pActivator");
+	g_iInputValue = GetOffsetOrFail(gd, "inputdata_t::value");
+	g_iInputFieldType = GetOffsetOrFail(gd, "inputdata_t::value.fieldType");
+
+	EnableDetour(gd, "CPointClientCommand::InputCommand", Detour_PointClientCommand_Pre, Hook_Pre);
+	EnableDetour(gd, "CEnvScreenOverlay::InputStartOverlay", Detour_EnvScreenOverlay_Pre, Hook_Pre);
+	EnableDetour(gd, "CEnvScreenOverlay::InputSwitchOverlay", Detour_EnvScreenOverlay_Pre, Hook_Pre);
+
 	delete gd;
 
 	g_smVerdicts = new StringMap();
 }
 
-void EnableDetour(GameData gd, const char[] sName, DHookCallback fnCallback)
+int GetOffsetOrFail(GameData gd, const char[] sName)
+{
+	int iOffset = gd.GetOffset(sName);
+	if (iOffset == -1)
+		SetFailState("Failed to get offset %s", sName);
+	return iOffset;
+}
+
+void EnableDetour(GameData gd, const char[] sName, DHookCallback fnCallback, HookMode iMode = Hook_Post)
 {
 	DynamicDetour hDetour = DynamicDetour.FromConf(gd, sName);
 	if (hDetour == null)
 		SetFailState("Failed to set up the detour of %s", sName);
 
-	if (!hDetour.Enable(Hook_Post, fnCallback))
+	if (!hDetour.Enable(iMode, fnCallback))
 		SetFailState("Failed to enable the detour of %s", sName);
 }
 
@@ -79,6 +113,130 @@ MRESReturn Detour_InputSetScriptOverlayMaterial_Post(int iEntity, DHookParam hPa
 	return MRES_Ignored;
 }
 
+// point_clientcommand "Command": the map sends a console command to the activator, often
+// "r_screenoverlay <material>". Rewrite the overlays whose shader ships in the map to
+// "r_screenoverlay off" and send the commands ourselves; leave everything else to the engine.
+MRESReturn Detour_PointClientCommand_Pre(int iEntity, DHookParam hParams)
+{
+	// Maps send the command line as a string; leave converted values (variant_t::ToString()) to the engine
+	if (hParams.GetObjectVar(1, g_iInputFieldType, ObjectValueType_Int) != FIELD_STRING)
+		return MRES_Ignored;
+
+	char sCommand[MAX_LINE_LEN];
+	hParams.GetObjectVarString(1, g_iInputValue, ObjectValueType_String, sCommand, sizeof(sCommand));
+	if (!sCommand[0] || StrContains(sCommand, "r_screenoverlay", false) == -1)
+		return MRES_Ignored;
+
+	// Same target as the engine: player 1 in single player, else the activator if it is a player
+	int iClient = MaxClients == 1 ? 1 : hParams.GetObjectVar(1, g_iInputActivator, ObjectValueType_CBaseEntityPtr);
+	if (iClient < 1 || iClient > MaxClients || !IsClientInGame(iClient) || IsFakeClient(iClient))
+		return MRES_Ignored;
+
+	char sCommands[MAX_COMMANDS][MAX_COMMAND_LEN];
+	int iCommands = SplitCommands(sCommand, sCommands, MAX_COMMANDS);
+	if (iCommands <= 0)
+		return MRES_Ignored;
+
+	bool bChanged = false;
+	for (int i = 0; i < iCommands; i++)
+	{
+		if (IsMapShaderOverlayCommand(sCommands[i]))
+		{
+			strcopy(sCommands[i], sizeof(sCommands[]), "r_screenoverlay off");
+			bChanged = true;
+		}
+	}
+
+	if (!bChanged)
+		return MRES_Ignored;
+
+	for (int i = 0; i < iCommands; i++)
+	{
+		if (sCommands[i][0])
+			ClientCommand(iClient, "%s", sCommands[i]);
+	}
+	return MRES_Supercede;
+}
+
+// Splits a console line on ';' and new lines outside quotes, like the client's command buffer.
+// Returns the number of commands, or -1 when the line does not fit (too many or too long commands).
+int SplitCommands(const char[] sLine, char[][] sCommands, int iMax)
+{
+	int iCount = 0;
+	int iLen = 0;
+	bool bQuoted = false;
+	for (int i = 0; ; i++)
+	{
+		char c = sLine[i];
+		if (c == '"')
+			bQuoted = !bQuoted;
+
+		if (c == '\0' || (!bQuoted && (c == ';' || c == '\n' || c == '\r')))
+		{
+			if (iCount < iMax)
+			{
+				sCommands[iCount][iLen] = '\0';
+				TrimString(sCommands[iCount]);
+				if (sCommands[iCount][0])
+					iCount++;
+			}
+			iLen = 0;
+			if (c == '\0')
+				break;
+			continue;
+		}
+
+		if (iCount == iMax || iLen == MAX_COMMAND_LEN - 1)
+			return -1;
+
+		sCommands[iCount][iLen++] = c;
+	}
+
+	return iCount;
+}
+
+bool IsMapShaderOverlayCommand(const char[] sCommand)
+{
+	char sName[32];
+	int iPos = BreakString(sCommand, sName, sizeof(sName));
+	if (iPos == -1 || !StrEqual(sName, "r_screenoverlay", false))
+		return false;
+
+	char sMaterial[PLATFORM_MAX_PATH];
+	BreakString(sCommand[iPos], sMaterial, sizeof(sMaterial));
+	if (!sMaterial[0] || StrEqual(sMaterial, "off", false))
+		return false;
+
+	return IsMapShaderMaterial(sMaterial);
+}
+
+// env_screenoverlay "StartOverlays" / "SwitchOverlay": the client draws m_iszOverlayNames.
+// Clear the names whose shader ships in the map before the entity starts them.
+MRESReturn Detour_EnvScreenOverlay_Pre(int iEntity, DHookParam hParams)
+{
+	if (iEntity <= MaxClients || !IsValidEntity(iEntity))
+		return MRES_Ignored;
+
+	char sProp[32];
+	char sMaterial[PLATFORM_MAX_PATH];
+	bool bChanged = false;
+	for (int i = 0; i < MAX_SCREEN_OVERLAYS; i++)
+	{
+		FormatEx(sProp, sizeof(sProp), ENV_OVERLAY_PROP, i);
+		GetEntPropString(iEntity, Prop_Data, sProp, sMaterial, sizeof(sMaterial));
+		if (sMaterial[0] && IsMapShaderMaterial(sMaterial))
+		{
+			SetEntPropString(iEntity, Prop_Data, sProp, "");
+			bChanged = true;
+		}
+	}
+
+	if (bChanged)
+		ChangeEdictState(iEntity);
+
+	return MRES_Ignored;
+}
+
 // Runs right after the overlay was written, in the same tick, before any snapshot leaves:
 // the client never receives the material we clear.
 void CheckOverlay(int iEntity)
@@ -105,7 +263,7 @@ bool IsMapShaderMaterial(const char[] sMaterial)
 	g_smVerdicts.SetValue(sMaterial, bVerdict);
 
 	if (bVerdict)
-		LogMessage("Clearing script overlay \"%s\": its shader \"%s\" ships in the map and CS:S clients no longer load map shaders (white screen).", sMaterial, sShader);
+		LogMessage("Clearing screen overlay \"%s\": its shader \"%s\" ships in the map and CS:S clients no longer load map shaders (white screen).", sMaterial, sShader);
 
 	return bVerdict;
 }

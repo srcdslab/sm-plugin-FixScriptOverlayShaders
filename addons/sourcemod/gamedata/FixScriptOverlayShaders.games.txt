@@ -32,6 +32,48 @@
 					}
 				}
 			}
+			"CPointClientCommand::InputCommand"
+			{
+				"signature"	"CPointClientCommand::InputCommand"
+				"callconv"	"thiscall"
+				"return"	"void"
+				"this"		"entity"
+				"arguments"
+				{
+					"inputdata"
+					{
+						"type"	"objectptr"
+					}
+				}
+			}
+			"CEnvScreenOverlay::InputStartOverlay"
+			{
+				"signature"	"CEnvScreenOverlay::InputStartOverlay"
+				"callconv"	"thiscall"
+				"return"	"void"
+				"this"		"entity"
+				"arguments"
+				{
+					"inputdata"
+					{
+						"type"	"objectptr"
+					}
+				}
+			}
+			"CEnvScreenOverlay::InputSwitchOverlay"
+			{
+				"signature"	"CEnvScreenOverlay::InputSwitchOverlay"
+				"callconv"	"thiscall"
+				"return"	"void"
+				"this"		"entity"
+				"arguments"
+				{
+					"inputdata"
+					{
+						"type"	"objectptr"
+					}
+				}
+			}
 		}
 
 		"Signatures"
@@ -47,6 +89,45 @@
 				"library"	"server"
 				"linux"		"@_ZN11CBasePlayer29InputSetScriptOverlayMaterialER11inputdata_t"
 				"linux64"	"@_ZN11CBasePlayer29InputSetScriptOverlayMaterialER11inputdata_t"
+			}
+			"CPointClientCommand::InputCommand"
+			{
+				"library"	"server"
+				"linux"		"@_ZN19CPointClientCommand12InputCommandER11inputdata_t"
+				"linux64"	"@_ZN19CPointClientCommand12InputCommandER11inputdata_t"
+			}
+			"CEnvScreenOverlay::InputStartOverlay"
+			{
+				"library"	"server"
+				"linux"		"@_ZN17CEnvScreenOverlay17InputStartOverlayER11inputdata_t"
+				"linux64"	"@_ZN17CEnvScreenOverlay17InputStartOverlayER11inputdata_t"
+			}
+			"CEnvScreenOverlay::InputSwitchOverlay"
+			{
+				"library"	"server"
+				"linux"		"@_ZN17CEnvScreenOverlay18InputSwitchOverlayER11inputdata_t"
+				"linux64"	"@_ZN17CEnvScreenOverlay18InputSwitchOverlayER11inputdata_t"
+			}
+		}
+
+		"Offsets"
+		{
+			// inputdata_t: pActivator, pCaller, variant_t value (CPointClientCommand::InputCommand, build 11345315)
+			"inputdata_t::pActivator"
+			{
+				"linux"		"0"
+				"linux64"	"0"
+			}
+			"inputdata_t::value"
+			{
+				"linux"		"8"
+				"linux64"	"16"
+			}
+			// variant_t: 12-byte union (16 on linux64), CHandle eVal, fieldtype_t fieldType
+			"inputdata_t::value.fieldType"
+			{
+				"linux"		"24"
+				"linux64"	"36"
 			}
 		}
 	}
