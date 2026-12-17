@@ -31,7 +31,9 @@ every map, without editing them.
 Every overlay goes through the same check: the plugin opens `materials/<name>.vmt` through the game
 filesystem (the map pakfile included), follows `patch` materials to their `include`, and flags the
 material when `$pixshader` or `$vertexshader` names a shader found in the map (`shaders/fxc`,
-`shaders/psh` or `shaders/vsh` under the `BSP` search path). Materials on stock shaders
+`shaders/psh` or `shaders/vsh` under the `BSP` search path). A `_ps20` pixel shader also counts when
+the map ships its `_ps20b` build: `screenspace_general` swaps `_ps20` for `_ps20b` on every current
+client, and maps such as ze_lotr_middle_earth_b7 only ship the `_ps20b` file. Materials on stock shaders
 (`UnlitGeneric`, `Refract`, ...) are left alone. The verdict is cached per material and reset on every
 map start. Each flagged material is logged once per map:
 
